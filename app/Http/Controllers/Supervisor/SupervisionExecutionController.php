@@ -446,7 +446,7 @@ class SupervisionExecutionController extends Controller
             return redirect()->route('supervisor.supervisions.show', $supervision)
                 ->with('success', 'Formulir supervisi berhasil disubmit. Nilai akhir telah dihitung secara resmi dan data dibekukan.');
         } catch (ValidationException $e) {
-            if (isset($e->errors()['suggestion'])) {
+            if ($e->validator->errors()->has('evaluation_notes.*')) {
                 return redirect()->route('supervisor.supervisions.form', $supervision->assignment)->withErrors($e->errors());
             }
 

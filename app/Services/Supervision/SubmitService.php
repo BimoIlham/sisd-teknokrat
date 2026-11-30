@@ -237,10 +237,12 @@ class SubmitService
             $errors['form'] = ['Formulir belum lengkap. Terdapat '.count($unanswered).' butir yang belum diisi.', ...$unanswered];
         }
         if ($finalEvaluationId !== null) {
-            $suggestion = $existingAnswers->get($finalEvaluationId)?->evaluation_notes['suggestion'] ?? '';
-            $wordCount = EvaluationNotes::suggestionWordCount($suggestion);
-            if ($wordCount < EvaluationNotes::MIN_SUGGESTION_WORDS) {
-                $errors['suggestion'] = 'Saran Tindak Lanjut terakhir harus berisi minimal '.EvaluationNotes::MIN_SUGGESTION_WORDS." kata. Saat ini {$wordCount} kata.";
+            $notes = $existingAnswers->get($finalEvaluationId)?->evaluation_notes ?? [];
+            foreach (EvaluationNotes::LABELS as $key => $label) {
+                $wordCount = EvaluationNotes::wordCount($notes[$key] ?? '');
+                if ($wordCount < EvaluationNotes::MIN_WORDS) {
+                    $errors['evaluation_notes.'.$key] = "{$label} harus berisi minimal ".EvaluationNotes::MIN_WORDS." kata. Saat ini {$wordCount} kata.";
+                }
             }
         }
         if ($errors !== []) {

@@ -45,10 +45,13 @@ class StructuredEvaluationNotesTest extends TestCase
             ->assertOk()->assertJsonPath('row_version', 2);
         $answer = $supervision->answers()->where('question_id', $question->id)->firstOrFail();
         $this->assertSame('SPADA sudah lengkap.', $answer->evaluation_notes['positive']);
-        $this->get(route('supervisor.supervisions.form', $supervision->assignment))->assertOk()
+        $form = $this->get(route('supervisor.supervisions.form', $supervision->assignment))->assertOk()
             ->assertSee('Hal Positif')->assertSee('Hal yang Perlu Diperbaiki')->assertSee('Saran Tindak Lanjut')
             ->assertSee('Minimal 25 kata untuk mengirim hasil.')
             ->assertSee('Video belum tersedia.')->assertDontSee('note-'.$question->id, false);
+        foreach (['positive', 'improvement', 'suggestion'] as $noteKey) {
+            $form->assertSee('aria-describedby="evaluation-'.$question->id.'-'.$noteKey.'-help"', false);
+        }
         $this->get(route('supervisor.assignments.index'))->assertOk()->assertSee('aria-label="Lanjutkan penilaian', false)->assertSee('Draf');
         $this->get(route('supervisor.dashboard'))->assertOk()->assertSee('aria-label="Lanjutkan penilaian', false)->assertSee('Draf');
         $this->postJson(route('supervisor.supervisions.draft', $supervision), ['answers' => [$question->id => ['positive' => '', 'improvement' => '', 'suggestion' => '']], 'row_version' => 2])->assertOk();
@@ -73,14 +76,14 @@ class StructuredEvaluationNotesTest extends TestCase
         $this->assertSame(0, $supervision->answers()->count());
     }
 
-    public function test_suggestion_of_25_words_can_be_submitted_and_frozen_in_pdf_snapshot(): void
+    public function test_evaluation_notes_with_25_words_each_can_be_submitted_and_frozen_in_pdf_snapshot(): void
     {
         Storage::fake('local');
         [$user, $supervision, $question] = $this->evaluation();
         $this->actingAs($user);
         $notes = [
-            'positive' => 'Materi SPADA sudah lengkap. <script>alert(1)</script>',
-            'improvement' => '',
+            'positive' => 'Materi SPADA sudah lengkap dan mudah diakses mahasiswa, penyampaian dosen berlangsung runtut, serta contoh yang diberikan sesuai dengan topik dan kebutuhan latihan <script>alert(1)</script>',
+            'improvement' => 'Sebagian mahasiswa belum mendapat kesempatan untuk menyampaikan jawaban, sehingga waktu diskusi perlu disesuaikan agar lebih banyak peserta dapat menjelaskan pemahaman mereka dengan contoh yang relevan.',
             'suggestion' => 'Dosen dapat menambahkan contoh penerapan materi, mengajak mahasiswa mendiskusikan hasilnya, serta memberikan umpan balik pada setiap latihan agar pemahaman konsep meningkat secara bertahap dan terukur.',
         ];
         $answers = $this->completeAnswers($supervision, $question, $notes);
@@ -96,16 +99,17 @@ class StructuredEvaluationNotesTest extends TestCase
         $this->assertStringStartsWith('%PDF-', app(SupervisionResultPdfService::class)->generate($submitted->fresh())->output());
     }
 
-    #[TestWith([0])]
-    #[TestWith([24])]
-    public function test_short_suggestions_are_saved_as_drafts_but_cannot_be_reviewed_or_submitted(int $wordCount): void
+    #[TestWith(['positive', 'Hal Positif', 24])]
+    #[TestWith(['improvement', 'Hal yang Perlu Diperbaiki', 24])]
+    #[TestWith(['suggestion', 'Saran Tindak Lanjut', 24])]
+    #[TestWith(['suggestion', 'Saran Tindak Lanjut', 0])]
+    public function test_short_evaluation_notes_can_be_saved_but_prevent_review_and_submission(string $noteKey, string $label, int $wordCount): void
     {
         Storage::fake('local');
         [$user, $supervision, $question] = $this->evaluation();
-        $answers = $this->completeAnswers($supervision, $question, [
-            'positive' => 'Materi sudah lengkap.',
-            'suggestion' => trim(str_repeat("materi \n", $wordCount)).' !!! 123',
-        ]);
+        $notes = array_fill_keys(['positive', 'improvement', 'suggestion'], trim(str_repeat('materi ', 25)));
+        $notes[$noteKey] = trim(str_repeat("materi \n", $wordCount)).' !!! 123';
+        $answers = $this->completeAnswers($supervision, $question, $notes);
         $version = $supervision->fresh()->row_version;
         $formUrl = route('supervisor.supervisions.form', $supervision->assignment);
         $this->actingAs($user)->postJson(route('supervisor.supervisions.draft', $supervision), [
@@ -113,14 +117,15 @@ class StructuredEvaluationNotesTest extends TestCase
             'row_version' => $version,
         ])->assertOk();
 
+        $errorKey = 'evaluation_notes.'.$noteKey;
         $this->get(route('supervisor.supervisions.review', $supervision))
             ->assertRedirect($formUrl)
-            ->assertSessionHasErrors(['suggestion' => "Saran Tindak Lanjut terakhir harus berisi minimal 25 kata. Saat ini {$wordCount} kata."]);
+            ->assertSessionHasErrors([$errorKey => "{$label} harus berisi minimal 25 kata. Saat ini {$wordCount} kata."]);
 
         $version = $supervision->fresh()->row_version;
         $this->withSession(['supervision_reviews' => [$supervision->id => $version]])
             ->post(route('supervisor.supervisions.submit', $supervision), ['review_version' => $version, 'review_confirmed' => '1'])
-            ->assertRedirect($formUrl)->assertSessionHasErrors('suggestion');
+            ->assertRedirect($formUrl)->assertSessionHasErrors($errorKey);
         $this->assertSame('DRAFT', $supervision->fresh()->status);
         $this->assertNull($supervision->fresh()->submission_snapshot);
     }

@@ -7,7 +7,7 @@ use App\Models\Question;
 
 class EvaluationNotes
 {
-    public const int MIN_SUGGESTION_WORDS = 25;
+    public const int MIN_WORDS = 25;
 
     public const string WORD_PATTERN = '\p{L}[\p{L}\p{M}\p{N}]*(?:[-’\'][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*';
 
@@ -23,9 +23,9 @@ class EvaluationNotes
             ->last(fn (Question $question): bool => $question->usesStructuredEvaluation())?->id;
     }
 
-    public static function suggestionWordCount(string $suggestion): int
+    public static function wordCount(string $text): int
     {
-        return preg_match_all('/'.self::WORD_PATTERN.'/u', $suggestion) ?: 0;
+        return preg_match_all('/'.self::WORD_PATTERN.'/u', $text) ?: 0;
     }
 
     /**
