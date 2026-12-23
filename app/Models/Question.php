@@ -67,19 +67,24 @@ class Question extends Model
     /** Apply the correction to a draft's in-memory question, preserving the stored instrument for historical results. */
     public function correctLegacyEnglishSlideQuestion(): void
     {
-        if ($this->question_type !== 'SCORE') {
+        if (! in_array($this->question_type, ['SCORE', 'YES_NO'], true) || ! $this->isEnglishSlideQuestion()) {
             return;
         }
 
-        $questionText = preg_replace('/^Butir\s*\d+\s*:\s*/i', '', trim($this->question_text)) ?? $this->question_text;
-        $isEnglishSlideQuestion = $this->code === 'OFF_EN_SLIDE'
-            || preg_match('/^Apakah\s+dosen\s+menggunakan\s+slide\s+materi\s*\/\s*instruksi\s+berbahasa\s+Inggris\s+dan\s+tersedia\s+di\s+SPADA\s*\??$/iu', $questionText);
-
-        if ($isEnglishSlideQuestion) {
-            $this->is_required = $this->is_required || $this->is_scored;
-            $this->question_type = 'YES_NO';
-            $this->is_scored = false;
+        $this->is_required = $this->is_required || $this->is_scored;
+        $this->question_type = 'YES_NO';
+        $this->is_scored = false;
+        foreach ($this->options as $option) {
+            $option->numeric_score = null;
         }
+    }
+
+    public function isEnglishSlideQuestion(): bool
+    {
+        $questionText = preg_replace('/^Butir\s*\d+\s*:\s*/i', '', trim($this->question_text)) ?? $this->question_text;
+
+        return $this->code === 'OFF_EN_SLIDE'
+            || preg_match('/^Apakah\s+dosen\s+menggunakan\s+slide\s+materi\s*\/\s*instruksi\s+berbahasa\s+Inggris\s+dan\s+tersedia\s+di\s+SPADA\s*\??$/iu', $questionText) === 1;
     }
 
     /**

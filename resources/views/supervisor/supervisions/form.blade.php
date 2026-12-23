@@ -477,14 +477,14 @@
                                 @endif
                                 @if($question->question_type !== 'TEXTAREA')
                                     <div class="mt-3 rounded-xl border-l-4 border-rose-200 bg-slate-50 p-3">
-                                        <label for="note-{{ $question->id }}" class="mb-1 block text-xs font-semibold text-slate-700">Catatan untuk nilai butir ini (opsional)</label>
+                                        <label for="note-{{ $question->id }}" class="mb-1 block text-xs font-semibold text-slate-700">{{ $question->is_scored ? 'Catatan untuk nilai butir ini (opsional)' : 'Catatan pengamatan (opsional)' }}</label>
                                         <textarea id="note-{{ $question->id }}"
                                                   name="notes[{{ $question->id }}]"
                                                   x-model="notes[{{ $question->id }}]"
                                                   @input.debounce.750ms="triggerAutoSave()"
                                                   rows="2"
                                                   maxlength="5000"
-                                                  placeholder="Tuliskan alasan atau temuan yang mendukung nilai butir ini, jika diperlukan."
+                                                  placeholder="{{ $question->is_scored ? 'Tuliskan alasan atau temuan yang mendukung nilai butir ini, jika diperlukan.' : 'Tuliskan catatan pengamatan, jika diperlukan.' }}"
                                                   class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:ring-2 focus:ring-rose-700"></textarea>
                                     </div>
                                 @endif

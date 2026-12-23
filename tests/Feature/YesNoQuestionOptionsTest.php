@@ -310,14 +310,22 @@ class YesNoQuestionOptionsTest extends TestCase
             ->assertSessionHasErrors('form');
     }
 
-    public function test_english_slide_question_in_a_legacy_score_template_uses_unscored_yes_no_in_drafts(): void
+    #[TestWith(['SCORE', false, true])]
+    #[TestWith(['YES_NO', false, true])]
+    #[TestWith(['YES_NO', true, true])]
+    #[TestWith(['YES_NO', true, false])]
+    public function test_english_slide_question_uses_unscored_yes_no_in_drafts(string $questionType, bool $validOptions, bool $resave): void
     {
         $question = $this->invalidQuestion();
         $question->update([
-            'question_type' => 'SCORE',
+            'question_type' => $questionType,
             'question_text' => 'Apakah dosen menggunakan slide materi/instruksi berbahasa Inggris dan tersedia di SPADA?',
             'is_scored' => true,
         ]);
+        if ($validOptions) {
+            $question->options()->delete();
+            $question->options()->createMany(Question::defaultYesNoOptions());
+        }
         $otherQuestion = $question->section->questions()->create([
             'form_template_id' => $question->form_template_id, 'code' => 'OTHER_SCORE',
             'question_text' => 'Kualitas penyampaian materi', 'question_type' => 'SCORE',
@@ -335,72 +343,94 @@ class YesNoQuestionOptionsTest extends TestCase
             ->assertSee('Pilihan Ya / Tidak');
 
         $supervision = $this->createSupervision();
-        $oldOption = $question->options()->firstWhere('value', '2');
+        $oldOption = $question->options()->firstWhere('value', $validOptions ? 'YES' : '2');
         $oldAnswer = SupervisionAnswer::create([
             'supervision_id' => $supervision->id, 'question_id' => $question->id,
-            'question_option_id' => $oldOption->id, 'numeric_score' => 2,
+            'question_option_id' => $oldOption->id, 'numeric_score' => $oldOption->numeric_score,
+            'boolean_value' => $validOptions ? true : null,
             'notes' => 'Catatan lama tetap tersimpan.',
         ]);
         $before = $question->fresh()->load('options')->toArray();
         $response = $this->actingAs($this->supervisorUser)
             ->get(route('supervisor.supervisions.form', $supervision->assignment));
-        $response->assertOk()->assertSee('Pilih ulang Ya atau Tidak')
+        $response->assertOk()
             ->assertViewHas('scoredQuestionsPayload', fn ($questions): bool => $questions->pluck('id')->all() === [$otherQuestion->id]);
         $document = new DOMDocument;
         @$document->loadHTML($response->getContent());
-        $radios = (new DOMXPath($document))->query('//input[@type="radio"][@name="answers['.$question->id.']"]');
+        $xpath = new DOMXPath($document);
+        $fieldset = $xpath->query('//fieldset[.//*[@id="question-label-'.$question->id.'"]]')->item(0);
+        $this->assertStringNotContainsString('Skor 0-4', $fieldset->textContent);
+        $this->assertStringContainsString('Catatan pengamatan (opsional)', $fieldset->textContent);
+        $radios = $xpath->query('//input[@type="radio"][@name="answers['.$question->id.']"]');
         $this->assertSame(2, $radios->length);
-        $this->assertSame('YES', $radios->item(0)->getAttribute('value'));
-        $this->assertSame('NO', $radios->item(1)->getAttribute('value'));
+        $yesValue = $validOptions ? (string) $oldOption->id : 'YES';
+        $noValue = $validOptions ? (string) $question->options()->firstWhere('value', 'NO')->id : 'NO';
+        $this->assertSame($yesValue, $radios->item(0)->getAttribute('value'));
+        $this->assertSame($noValue, $radios->item(1)->getAttribute('value'));
         $this->assertSame($oldOption->id, $oldAnswer->fresh()->selected_option_id);
+        $this->assertSame($oldOption->numeric_score, $oldAnswer->fresh()->numeric_score);
 
-        $this->get(route('supervisor.supervisions.review', $supervision))
-            ->assertRedirect(route('supervisor.supervisions.form', $supervision->assignment))->assertSessionHasErrors('form');
+        if (! $validOptions) {
+            $response->assertSee('Pilih ulang Ya atau Tidak');
+            $this->get(route('supervisor.supervisions.review', $supervision))
+                ->assertRedirect(route('supervisor.supervisions.form', $supervision->assignment))->assertSessionHasErrors('form');
+            $this->postJson(route('supervisor.supervisions.draft', $supervision), [
+                'answers' => [$question->id => $oldOption->id], 'row_version' => 1,
+            ])->assertUnprocessable()->assertJsonValidationErrors('answers.'.$question->id);
+        }
+        $answers = [$otherQuestion->id => $otherOption->id];
+        if ($resave) {
+            $answers[$question->id] = $noValue;
+        }
         $this->postJson(route('supervisor.supervisions.draft', $supervision), [
-            'answers' => [$question->id => $oldOption->id], 'row_version' => 1,
-        ])->assertUnprocessable()->assertJsonValidationErrors('answers.'.$question->id);
-        $this->postJson(route('supervisor.supervisions.draft', $supervision), [
-            'answers' => [$question->id => 'NO', $otherQuestion->id => $otherOption->id], 'row_version' => 1,
+            'answers' => $answers, 'row_version' => 1,
         ])->assertOk();
-        $this->assertFalse($oldAnswer->fresh()->boolean_value);
-        $this->assertNull($oldAnswer->fresh()->numeric_score);
+        $this->assertSame(! $resave, $oldAnswer->fresh()->boolean_value);
+        $this->assertSame($resave ? null : $oldOption->numeric_score, $oldAnswer->fresh()->numeric_score);
         $this->assertSame('Catatan lama tetap tersimpan.', $oldAnswer->fresh()->notes);
 
         $this->get(route('supervisor.supervisions.form', $supervision->assignment))->assertOk()
-            ->assertViewHas('existingAnswersPayload', fn ($answers): bool => $answers->get($question->id) === 'NO');
+            ->assertViewHas('existingAnswersPayload', fn ($answers): bool => (string) $answers->get($question->id) === ($resave ? $noValue : $yesValue));
         $this->get(route('supervisor.supervisions.review', $supervision))->assertOk()
             ->assertViewHas('scorePreview', fn (array $score): bool => $score['n_items'] === 1 && $score['final_score'] === 3.0);
         $submitted = app(SubmitService::class)->submit($supervision->fresh(), $this->supervisorUser, $supervision->fresh()->row_version);
         $this->assertSame(1, $submitted->scored_question_count);
         $this->assertSame(3.0, (float) $submitted->final_score);
+        $this->assertNull($oldAnswer->fresh()->numeric_score);
         $frozenQuestion = $submitted->submission_snapshot['instrument']['sections'][0]['questions'][0];
         $this->assertSame('YES_NO', $frozenQuestion['question_type']);
         $this->assertFalse($frozenQuestion['is_scored']);
         $frozenReportQuestion = $submitted->submission_snapshot['report']['structuredSections'][0]['questions'][0];
-        $this->assertSame('Tidak', $frozenReportQuestion['answer_display']);
+        $this->assertSame($validOptions ? ($resave ? 'Tidak tersedia' : 'Ya, tersedia') : 'Tidak', $frozenReportQuestion['answer_display']);
         $this->assertNull($frozenReportQuestion['score']);
         $this->assertSame($before, $question->fresh()->load('options')->toArray());
     }
 
-    #[TestWith([false])]
-    #[TestWith([true])]
-    public function test_final_legacy_answers_scores_and_snapshots_keep_their_original_scale_values(bool $englishSlide): void
+    #[TestWith([false, false])]
+    #[TestWith([true, false])]
+    #[TestWith([true, true])]
+    public function test_final_legacy_answers_scores_and_snapshots_keep_their_original_values(bool $englishSlide, bool $validOptions): void
     {
         $question = $this->invalidQuestion();
         if ($englishSlide) {
             $question->update([
-                'question_type' => 'SCORE',
+                'question_type' => $validOptions ? 'YES_NO' : 'SCORE',
                 'question_text' => 'Apakah dosen menggunakan slide materi/instruksi berbahasa Inggris dan tersedia di SPADA?',
             ]);
         }
+        if ($validOptions) {
+            $question->options()->delete();
+            $question->options()->createMany(Question::defaultYesNoOptions());
+        }
+        $oldOption = $question->options()->firstWhere('value', $validOptions ? 'YES' : '2');
         $supervision = $this->createSupervision();
         SupervisionAnswer::create([
             'supervision_id' => $supervision->id, 'question_id' => $question->id,
-            'question_option_id' => $question->options->firstWhere('value', '2')->id,
-            'numeric_score' => 2, 'boolean_value' => true,
+            'question_option_id' => $oldOption->id,
+            'numeric_score' => $oldOption->numeric_score, 'boolean_value' => true,
         ]);
         $supervision->update([
-            'status' => 'SUBMITTED', 'raw_score' => 2, 'scored_question_count' => 1, 'final_score' => 2,
+            'status' => 'SUBMITTED', 'raw_score' => $oldOption->numeric_score, 'scored_question_count' => 1, 'final_score' => $oldOption->numeric_score,
             'submission_snapshot' => ['legacy' => 'Original historical snapshot'],
         ]);
         $before = $supervision->fresh()->load('answers')->toArray();
@@ -408,9 +438,9 @@ class YesNoQuestionOptionsTest extends TestCase
         $reportBefore = app(SupervisionResultPdfService::class)->reportData($supervision->fresh());
 
         $this->get(route('lpm.instruments.mode', 'offline'))->assertOk()
-            ->assertSee($englishSlide ? 'Skala 2' : 'Ya, tersedia');
+            ->assertSee($englishSlide && ! $validOptions ? 'Skala 2' : 'Ya, tersedia');
         $this->actingAs($this->supervisorUser)->get(route('supervisor.supervisions.show', $supervision))
-            ->assertOk()->assertSee('Skala 2');
+            ->assertOk()->assertSee($oldOption->label);
 
         $reportAfter = app(SupervisionResultPdfService::class)->reportData($supervision->fresh());
         $this->assertSame($reportBefore['structuredSections'], $reportAfter['structuredSections']);

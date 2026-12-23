@@ -67,6 +67,12 @@ class SubmitService
             [$answersMap, $existingAnswers] = $this->prepareAnswers($lockedSupervision);
             $template = $lockedSupervision->formTemplate;
 
+            foreach ($existingAnswers as $answer) {
+                if ($answer->isDirty('numeric_score')) {
+                    $answer->save();
+                }
+            }
+
             // Compute score server-side
             $scoreResult = $this->scoringService->calculate($answersMap, $policy);
 
@@ -206,6 +212,9 @@ class SubmitService
                     $hasAnswer = $answer->boolean_value !== null || $answer->selected_option_id !== null;
                     if ($hasAnswer) {
                         $answersMap[$question->id] = $answer->selected_option_id ?? $answer->boolean_value;
+                        if ($question->isEnglishSlideQuestion()) {
+                            $answer->numeric_score = null;
+                        }
                     }
                 } elseif ($question->question_type === 'LINK' || $question->question_type === 'TEXTAREA') {
                     $hasAnswer = ! empty(trim((string) $answer->text_value));

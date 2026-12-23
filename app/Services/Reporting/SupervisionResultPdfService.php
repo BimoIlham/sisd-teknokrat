@@ -114,7 +114,7 @@ class SupervisionResultPdfService
                 $totalQuestionCount++;
 
                 $answer = $answersByQuestionId->get($question->id);
-                $selectedOption = $answer?->option;
+                $selectedOption = $question->options->firstWhere('id', $answer?->selected_option_id) ?? $answer?->option;
                 $score = $answer?->numeric_score ?? $selectedOption?->numeric_score;
                 $questionText = preg_replace('/^Butir\s*\d+\s*:\s*/i', '', $question->question_text)
                     ?? $question->question_text;

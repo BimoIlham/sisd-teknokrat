@@ -64,7 +64,7 @@ class FormTemplate extends Model
         foreach ($questions as $question) {
             $question->correctLegacyEnglishSlideQuestion();
         }
-        if ($questions->contains(fn (Question $question): bool => $question->isDirty('question_type'))) {
+        if ($questions->contains(fn (Question $question): bool => $question->isDirty(['question_type', 'is_scored']))) {
             $this->expected_scored_count = $questions->where('is_scored', true)->count();
         }
     }

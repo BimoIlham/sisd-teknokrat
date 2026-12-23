@@ -144,7 +144,7 @@ class DraftService
                     } else {
                         $booleanValue = filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
                         $answerRow['boolean_value'] = $booleanValue;
-                        $answerRow['numeric_score'] = $booleanValue ? 4.0 : 0.0;
+                        $answerRow['numeric_score'] = $question->is_scored ? ($booleanValue ? 4.0 : 0.0) : null;
                         $answerRow['text_value'] = $booleanValue ? 'Ya' : 'Tidak';
                     }
                 } elseif ($hasAnswerValue && in_array($question->question_type, ['LINK', 'TEXTAREA'], true)) {
