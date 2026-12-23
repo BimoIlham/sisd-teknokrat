@@ -180,6 +180,7 @@ class SubmitService
         $template = FormTemplate::query()->lockForUpdate()->findOrFail($supervision->form_template_id);
         $supervision->setRelation('formTemplate', $template);
         $template->load('sections.questions.options');
+        $template->correctDraftQuestions();
         $allQuestions = $template->sections->flatMap->questions;
         $finalEvaluationId = EvaluationNotes::finalQuestionId($template);
         $existingAnswers = SupervisionAnswer::with(['evidence' => fn ($query) => $query->orderBy('id')])->orderBy('question_id')->where('supervision_id', $supervision->id)->get()->keyBy('question_id');
@@ -249,6 +250,6 @@ class SubmitService
             throw ValidationException::withMessages($errors);
         }
 
-        return [$answersMap, $existingAnswers];
+        return [array_intersect_key($answersMap, $allQuestions->where('is_scored', true)->keyBy('id')->all()), $existingAnswers];
     }
 }

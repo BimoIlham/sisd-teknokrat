@@ -64,6 +64,24 @@ class Question extends Model
             && ($this->validation_rules['evaluation_notes'] ?? false) === true;
     }
 
+    /** Apply the correction to a draft's in-memory question, preserving the stored instrument for historical results. */
+    public function correctLegacyEnglishSlideQuestion(): void
+    {
+        if ($this->question_type !== 'SCORE') {
+            return;
+        }
+
+        $questionText = preg_replace('/^Butir\s*\d+\s*:\s*/i', '', trim($this->question_text)) ?? $this->question_text;
+        $isEnglishSlideQuestion = $this->code === 'OFF_EN_SLIDE'
+            || preg_match('/^Apakah\s+dosen\s+menggunakan\s+slide\s+materi\s*\/\s*instruksi\s+berbahasa\s+Inggris\s+dan\s+tersedia\s+di\s+SPADA\s*\??$/iu', $questionText);
+
+        if ($isEnglishSlideQuestion) {
+            $this->is_required = $this->is_required || $this->is_scored;
+            $this->question_type = 'YES_NO';
+            $this->is_scored = false;
+        }
+    }
+
     /**
      * @return list<array{value: string, label: string, numeric_score: float, sort_order: int}>
      */
@@ -95,7 +113,7 @@ class Question extends Model
         if ($this->usesDefaultYesNoOptions()) {
             return collect(self::defaultYesNoOptions())->map(fn (array $option): array => [
                 'answer_value' => $option['value'], 'value' => $option['value'],
-                'label' => $option['label'], 'numeric_score' => $option['numeric_score'],
+                'label' => $option['label'], 'numeric_score' => $this->is_scored ? $option['numeric_score'] : null,
             ]);
         }
 

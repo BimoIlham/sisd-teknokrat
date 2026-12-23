@@ -310,9 +310,89 @@ class YesNoQuestionOptionsTest extends TestCase
             ->assertSessionHasErrors('form');
     }
 
-    public function test_final_legacy_answers_scores_and_snapshots_keep_their_original_scale_values(): void
+    public function test_english_slide_question_in_a_legacy_score_template_uses_unscored_yes_no_in_drafts(): void
     {
         $question = $this->invalidQuestion();
+        $question->update([
+            'question_type' => 'SCORE',
+            'question_text' => 'Apakah dosen menggunakan slide materi/instruksi berbahasa Inggris dan tersedia di SPADA?',
+            'is_scored' => true,
+        ]);
+        $otherQuestion = $question->section->questions()->create([
+            'form_template_id' => $question->form_template_id, 'code' => 'OTHER_SCORE',
+            'question_text' => 'Kualitas penyampaian materi', 'question_type' => 'SCORE',
+            'is_scored' => true, 'is_required' => true, 'sort_order' => 2,
+        ]);
+        $otherOption = $otherQuestion->options()->create([
+            'label' => 'Baik', 'value' => '3', 'numeric_score' => 3, 'sort_order' => 1,
+        ]);
+        $currentTemplate = $this->legacyTemplateCopy($question->template);
+        $currentQuestion = $currentTemplate->questions()->where('code', $question->code)->sole();
+        $currentQuestion->update(['question_type' => 'YES_NO', 'is_scored' => false]);
+        $currentQuestion->options()->delete();
+        $currentQuestion->options()->createMany(Question::defaultYesNoOptions());
+        $this->get(route('lpm.instruments.mode', 'offline'))->assertOk()
+            ->assertSee('Pilihan Ya / Tidak');
+
+        $supervision = $this->createSupervision();
+        $oldOption = $question->options()->firstWhere('value', '2');
+        $oldAnswer = SupervisionAnswer::create([
+            'supervision_id' => $supervision->id, 'question_id' => $question->id,
+            'question_option_id' => $oldOption->id, 'numeric_score' => 2,
+            'notes' => 'Catatan lama tetap tersimpan.',
+        ]);
+        $before = $question->fresh()->load('options')->toArray();
+        $response = $this->actingAs($this->supervisorUser)
+            ->get(route('supervisor.supervisions.form', $supervision->assignment));
+        $response->assertOk()->assertSee('Pilih ulang Ya atau Tidak')
+            ->assertViewHas('scoredQuestionsPayload', fn ($questions): bool => $questions->pluck('id')->all() === [$otherQuestion->id]);
+        $document = new DOMDocument;
+        @$document->loadHTML($response->getContent());
+        $radios = (new DOMXPath($document))->query('//input[@type="radio"][@name="answers['.$question->id.']"]');
+        $this->assertSame(2, $radios->length);
+        $this->assertSame('YES', $radios->item(0)->getAttribute('value'));
+        $this->assertSame('NO', $radios->item(1)->getAttribute('value'));
+        $this->assertSame($oldOption->id, $oldAnswer->fresh()->selected_option_id);
+
+        $this->get(route('supervisor.supervisions.review', $supervision))
+            ->assertRedirect(route('supervisor.supervisions.form', $supervision->assignment))->assertSessionHasErrors('form');
+        $this->postJson(route('supervisor.supervisions.draft', $supervision), [
+            'answers' => [$question->id => $oldOption->id], 'row_version' => 1,
+        ])->assertUnprocessable()->assertJsonValidationErrors('answers.'.$question->id);
+        $this->postJson(route('supervisor.supervisions.draft', $supervision), [
+            'answers' => [$question->id => 'NO', $otherQuestion->id => $otherOption->id], 'row_version' => 1,
+        ])->assertOk();
+        $this->assertFalse($oldAnswer->fresh()->boolean_value);
+        $this->assertNull($oldAnswer->fresh()->numeric_score);
+        $this->assertSame('Catatan lama tetap tersimpan.', $oldAnswer->fresh()->notes);
+
+        $this->get(route('supervisor.supervisions.form', $supervision->assignment))->assertOk()
+            ->assertViewHas('existingAnswersPayload', fn ($answers): bool => $answers->get($question->id) === 'NO');
+        $this->get(route('supervisor.supervisions.review', $supervision))->assertOk()
+            ->assertViewHas('scorePreview', fn (array $score): bool => $score['n_items'] === 1 && $score['final_score'] === 3.0);
+        $submitted = app(SubmitService::class)->submit($supervision->fresh(), $this->supervisorUser, $supervision->fresh()->row_version);
+        $this->assertSame(1, $submitted->scored_question_count);
+        $this->assertSame(3.0, (float) $submitted->final_score);
+        $frozenQuestion = $submitted->submission_snapshot['instrument']['sections'][0]['questions'][0];
+        $this->assertSame('YES_NO', $frozenQuestion['question_type']);
+        $this->assertFalse($frozenQuestion['is_scored']);
+        $frozenReportQuestion = $submitted->submission_snapshot['report']['structuredSections'][0]['questions'][0];
+        $this->assertSame('Tidak', $frozenReportQuestion['answer_display']);
+        $this->assertNull($frozenReportQuestion['score']);
+        $this->assertSame($before, $question->fresh()->load('options')->toArray());
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function test_final_legacy_answers_scores_and_snapshots_keep_their_original_scale_values(bool $englishSlide): void
+    {
+        $question = $this->invalidQuestion();
+        if ($englishSlide) {
+            $question->update([
+                'question_type' => 'SCORE',
+                'question_text' => 'Apakah dosen menggunakan slide materi/instruksi berbahasa Inggris dan tersedia di SPADA?',
+            ]);
+        }
         $supervision = $this->createSupervision();
         SupervisionAnswer::create([
             'supervision_id' => $supervision->id, 'question_id' => $question->id,
@@ -327,7 +407,8 @@ class YesNoQuestionOptionsTest extends TestCase
         $optionsBefore = $question->options->toArray();
         $reportBefore = app(SupervisionResultPdfService::class)->reportData($supervision->fresh());
 
-        $this->get(route('lpm.instruments.mode', 'offline'))->assertOk()->assertSee('Ya, tersedia');
+        $this->get(route('lpm.instruments.mode', 'offline'))->assertOk()
+            ->assertSee($englishSlide ? 'Skala 2' : 'Ya, tersedia');
         $this->actingAs($this->supervisorUser)->get(route('supervisor.supervisions.show', $supervision))
             ->assertOk()->assertSee('Skala 2');
 

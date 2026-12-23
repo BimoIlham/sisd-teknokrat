@@ -49,6 +49,9 @@ class DraftService
                 ->with('options')
                 ->get()
                 ->keyBy('id');
+            foreach ($questions as $question) {
+                $question->correctLegacyEnglishSlideQuestion();
+            }
             Validator::make(['notes' => $notes], ['notes.*' => ['nullable', 'string', 'max:5000']])->validate();
             foreach ($questions as $questionId => $question) {
                 if (! array_key_exists($questionId, $answers)) {
@@ -126,7 +129,7 @@ class DraftService
                         default => null,
                     };
                     $answerRow['boolean_value'] = $booleanValue;
-                    $answerRow['numeric_score'] = $booleanValue !== null ? ($booleanValue ? 4.0 : 0.0) : null;
+                    $answerRow['numeric_score'] = $question->is_scored && $booleanValue !== null ? ($booleanValue ? 4.0 : 0.0) : null;
                     $answerRow['text_value'] = $booleanValue !== null ? ($booleanValue ? 'Ya' : 'Tidak') : null;
                 } elseif ($hasAnswerValue && $question->question_type === 'YES_NO') {
                     $optionId = is_numeric($value) ? (int) $value : null;

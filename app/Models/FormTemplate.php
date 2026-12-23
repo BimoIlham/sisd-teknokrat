@@ -58,6 +58,17 @@ class FormTemplate extends Model
         return $this->status === 'PUBLISHED';
     }
 
+    public function correctDraftQuestions(): void
+    {
+        $questions = $this->sections->flatMap->questions;
+        foreach ($questions as $question) {
+            $question->correctLegacyEnglishSlideQuestion();
+        }
+        if ($questions->contains(fn (Question $question): bool => $question->isDirty('question_type'))) {
+            $this->expected_scored_count = $questions->where('is_scored', true)->count();
+        }
+    }
+
     public function getNameAttribute(?string $value): string
     {
         return trim(str_replace(['- DEMO', '(DEMO)', 'DEMO'], '', $value ?? ''));

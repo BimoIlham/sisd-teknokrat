@@ -114,6 +114,7 @@ class SupervisionExecutionController extends Controller
         }
 
         $supervision->load(['formTemplate.sections.questions.options', 'answers', 'evidence.answer', 'scoringPolicy']);
+        $supervision->formTemplate->correctDraftQuestions();
         $assignment->load(['targetLecturer.studyProgram', 'teachingOccurrence.teachingSchedule.course']);
 
         $existingAnswers = $supervision->answers->keyBy('question_id');
@@ -330,6 +331,7 @@ class SupervisionExecutionController extends Controller
             'scoringPolicy',
         ]);
 
+        $supervision->formTemplate->correctDraftQuestions();
         $answersByQuestion = $supervision->answers->keyBy('question_id');
         $evidenceByQuestion = $supervision->evidence->groupBy('answer.question_id');
         $request->session()->put("supervision_reviews.{$supervision->id}", $scorePreview['row_version']);
